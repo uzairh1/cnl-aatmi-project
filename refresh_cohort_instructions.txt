@@ -1,0 +1,21 @@
+ADDING NEW PATIENTS
+
+1. Put raw patient data in Patient Data Input.
+2. Put sub-###_localizations.xlsx in:
+      Patient Data Input/localizations/
+3. Run standard pipeline on new patient(s).
+4. Confirm each new patient has:
+      New Script Output/P###.../statistics/neuron_summary.csv
+5. Run:
+      python refresh_cohort.py
+6. Check the printed patient list + neuron counts.
+7. Final figure is:
+      current_full_cohort/
+      participant_swarm_nonHPC_MTL_wilcoxon_3x3.png
+
+Current exclusions:
+    _box = duplicate legacy outputs
+    P574 = unresolved BIPOLAR localization
+
+Non-HPC MTL:
+    AMY + ERC + PHC
