@@ -1,2 +1,0 @@
-units,spikeTimeRawS,movieAlignedTimeS,movieAlignedTimeMs,trialOrder,clipWindowId,clipID,movieID,isAccurate,plotOrder,includeInPlots,clipStartTimeMs,clipEndTimeMs,spikeTimeRelativeToClipStartMs,spikeTimeRelativeToClipStartS
-3,2075.2922,1157.4942,1157494.1999,9,1.0-1156872-1158941,477.0000,1.0000,0,54,True,1156872.0000,1158941.0000,622.1999,0.6222

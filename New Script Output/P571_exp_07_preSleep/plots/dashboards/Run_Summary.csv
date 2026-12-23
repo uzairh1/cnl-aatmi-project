@@ -1,7 +1,0 @@
-scope,rows,patients,neurons,sig_pre,sig_post
-Summary_Global_and_Regional,3,1.0,10.0,1.0,0.0
-Summary_Patient_Bipolar_Breakdown,2,,8.0,,
-Swarm_Statistics_FC,5,,,,
-Swarm_Statistics_HPC,3,,,,
-Swarm_Statistics_global,5,,,,
-neuron_summary,10,1.0,10.0,1.0,0.0

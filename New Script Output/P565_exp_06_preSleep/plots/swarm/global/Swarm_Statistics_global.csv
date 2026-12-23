@@ -1,5 +1,0 @@
-Plot ID,Metric,N Total,Mean,SEM,Sig Positive,Sig Negative,Total Sig,Expected Sig (5%),Chi2 Stat,P-Value,Pre-Driven (>0),Post-Driven (<0),Exact Zero,Valid N (excluding 0),Expected (50/50)
-P1_Post-Stim_T-Scores,Post-Stim T-Score,38,-0.0681606290052754,0.13312915509490847,0.0,0.0,0.0,1.9000000000000001,2.0,0.15729920705028105,,,,,
-P2_Pre-Stim_T-Scores,Pre-Stim T-Score,38,-0.17719672994306288,0.1173804525267263,0.0,0.0,0.0,1.9000000000000001,2.0,0.15729920705028105,,,,,
-P4_Diff_All,T-Score Diff (Pre - Post),38,-0.10903610093778743,0.1317155021346015,,,,,0.0,1.0,19.0,19.0,0.0,38.0,19.0
-P5_Diff_Post_GTE_1,T-Score Diff (Pre - Post),3,-1.4488624982189453,0.30918146461897783,,,,,3.0,0.08326451666355042,0.0,3.0,0.0,3.0,1.5
