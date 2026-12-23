@@ -134,8 +134,7 @@ def analysis_dict_to_config(raw: dict | None) -> AnalysisConfig:
     )
 
 def _patient_root(output_root: Path, patient_cfg: PatientConfig) -> Path:
-    suffix = f"_{patient_cfg.output_tag}" if patient_cfg.output_tag else ""
-    return output_root / f"P{patient_cfg.patient_id}{suffix}"
+    return output_root / str(patient_cfg.patient_id)
 
 
 def _add_artifacts_from_paths(paths: Sequence[Path], artifact_type: str) -> list[PipelineArtifact]:

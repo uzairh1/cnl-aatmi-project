@@ -88,11 +88,31 @@ POSTER_SCOPES = ["HPC", "MTL", "FC"]
 # -----------------------------------------------------------------------------
 
 def _patient_id_from_output_path(path: Path) -> str:
+    """
+    Normalize output folder names to P### internally.
+
+    Examples:
+        563              -> P563
+        563_box          -> P563
+        P563_exp10       -> P563
+        P563_exp10_box   -> P563
+    """
+
     patient_dir = path.parent.parent.name
-    m = re.search(r"P(\d+)", patient_dir, flags=re.IGNORECASE)
-    if m:
-        return f"P{m.group(1)}"
-    return patient_dir
+
+    match = re.match(
+        r"^P?(\d+)",
+        patient_dir,
+        flags=re.IGNORECASE,
+    )
+
+    if not match:
+        raise ValueError(
+            f"Could not determine patient ID from output folder: "
+            f"{patient_dir}"
+        )
+
+    return f"P{match.group(1)}"
 
 
 def _patient_id_from_localization_filename(path: Path) -> str | None:
@@ -103,20 +123,190 @@ def _patient_id_from_localization_filename(path: Path) -> str | None:
     return None
 
 
-def discover_summary_files(outputs_root: Path, exclude_substrings: Iterable[str]) -> list[Path]:
-    excludes = [s.lower() for s in exclude_substrings if s]
-    paths = sorted(outputs_root.glob("P*/statistics/neuron_summary.csv"))
-    kept: list[Path] = []
-    for path in paths:
-        low = str(path).lower()
-        if any(token in low for token in excludes):
-            continue
-        kept.append(path)
-    if not kept:
-        raise FileNotFoundError(
-            f"No P*/statistics/neuron_summary.csv files found under {outputs_root}"
+def discover_summary_files(
+    outputs_root: Path,
+    exclude_substrings: Iterable[str],
+) -> list[Path]:
+    """
+    Discover exactly one neuron_summary.csv per patient.
+
+    Supports:
+        563/
+        563_box/
+        P563_exp10/
+        P563_exp10_box/
+
+    Rules:
+        - explicit exclusions such as P574 are always excluded
+        - normal + Box -> normal
+        - normal only  -> normal
+        - Box only     -> Box
+        - never include two outputs for one patient
+    """
+
+    excludes = [
+        str(s).strip().lower()
+        for s in exclude_substrings
+        if str(s).strip()
+    ]
+
+    # Bare numeric folders and legacy P### folders are both allowed.
+    all_candidates = sorted(
+        outputs_root.glob(
+            "*/statistics/neuron_summary.csv"
         )
-    return kept
+    )
+
+    grouped: dict[str, list[Path]] = {}
+
+    for path in all_candidates:
+
+        try:
+            patient = _patient_id_from_output_path(
+                path
+            )
+        except ValueError:
+            # Ignore non-patient directories.
+            continue
+
+        path_lower = str(path).lower()
+        patient_lower = patient.lower()
+
+        excluded = False
+
+        for token in excludes:
+
+            # Normal path-based exclusion.
+            if token in path_lower:
+                excluded = True
+                break
+
+            # Patient-ID exclusion.
+            #
+            # This makes P574 exclude BOTH:
+            #     574/
+            #     574_box/
+            #     P574_exp11/
+            match = re.fullmatch(
+                r"p?(\d+)",
+                token,
+                flags=re.IGNORECASE,
+            )
+
+            if match:
+
+                normalized = (
+                    f"p{match.group(1)}"
+                )
+
+                if normalized == patient_lower:
+                    excluded = True
+                    break
+
+        if excluded:
+            continue
+
+        grouped.setdefault(
+            patient,
+            [],
+        ).append(
+            path
+        )
+
+    if not grouped:
+        raise FileNotFoundError(
+            "No patient statistics/neuron_summary.csv "
+            f"files found under {outputs_root}"
+        )
+
+    selected: list[Path] = []
+
+    print()
+    print("Patient output selection")
+    print("-" * 80)
+
+    for patient in sorted(grouped):
+
+        paths = grouped[patient]
+
+        non_box = [
+            path
+            for path in paths
+            if "_box"
+            not in path.parent.parent.name.lower()
+        ]
+
+        box = [
+            path
+            for path in paths
+            if "_box"
+            in path.parent.parent.name.lower()
+        ]
+
+        if len(non_box) == 1:
+
+            chosen = non_box[0]
+
+            if box:
+                reason = (
+                    "NON-BOX preferred over "
+                    f"{len(box)} Box output(s)"
+                )
+            else:
+                reason = "NON-BOX only"
+
+        elif len(non_box) > 1:
+
+            raise ValueError(
+                f"Multiple non-Box outputs found for "
+                f"{patient}:\n"
+                + "\n".join(
+                    f"  {path}"
+                    for path in non_box
+                )
+            )
+
+        elif len(box) == 1:
+
+            chosen = box[0]
+            reason = "BOX only"
+
+        elif len(box) > 1:
+
+            raise ValueError(
+                f"Multiple Box outputs found for "
+                f"{patient}, with no non-Box "
+                "output available:\n"
+                + "\n".join(
+                    f"  {path}"
+                    for path in box
+                )
+            )
+
+        else:
+
+            raise ValueError(
+                f"Could not select an output for "
+                f"{patient}"
+            )
+
+        selected.append(
+            chosen
+        )
+
+        print(
+            f"{patient}: "
+            f"{chosen.parent.parent.name} "
+            f"[{reason}]"
+        )
+
+    print("-" * 80)
+    print(
+        f"Selected {len(selected)} patients."
+    )
+    print()
+
+    return selected
 
 
 def discover_localization_files(localizations_root: Path) -> dict[str, Path]:
@@ -220,6 +410,57 @@ def _contact_token_from_neuron_name(neuron_name: str) -> tuple[str | None, str |
     return None, None
 
 
+
+
+def _electrode_stem_from_neuron_name(neuron_name: str) -> str | None:
+    """Extract the full electrode-shaft identity from a neuron name.
+
+    Examples:
+        times_manual_GA3-RSUB-PHG1_unit_1 -> RSUBPHG
+        times_manual_GC3-LPHGp3_unit_1    -> LPHGP
+        times_manual_GA2-RAH3_unit_1      -> RAH
+        times_manual_GB1-LEC2_unit_1      -> LEC
+
+    The stem is used only to locate the correct localization workbook row.
+    The anatomical region still comes exclusively from that row's BIPOLAR
+    column.
+    """
+    m = re.search(
+        r"times_manual_[^-]+-(.+?)_unit_",
+        neuron_name,
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        return None
+
+    stem = m.group(1).upper()
+    stem = re.sub(r"\d+$", "", stem)
+    stem = re.sub(r"[^A-Z]", "", stem)
+    return stem or None
+
+
+def _electrode_stem_from_localization(electrode_name: object) -> str:
+    """Normalize a localization electrode label to its shaft identity.
+
+    Examples:
+        RSUBPHG_micro-1 -> RSUBPHG
+        LPHGP_micro-1   -> LPHGP
+        RAH_micro-1     -> RAH
+    """
+    text = str(electrode_name).upper()
+
+    # Remove an optional recording-group prefix such as GA3_.
+    text = re.sub(r"^G[A-Z]\d+[_-]+", "", text)
+
+    # Remove microelectrode suffixes such as _micro-1 / micro1.
+    text = re.sub(r"[_-]?MICRO.*$", "", text, flags=re.IGNORECASE)
+
+    # Remove a terminal contact number when present, then punctuation.
+    text = re.sub(r"\d+$", "", text)
+    text = re.sub(r"[^A-Z]", "", text)
+    return text
+
+
 def _token_mask(series: pd.Series, token: str) -> pd.Series:
     """Match token as a delimited electrode/contact component."""
     s = series.astype(str).str.upper()
@@ -247,7 +488,8 @@ def _lookup_bipolar_for_neuron(
 
     Matching order:
     1. Exact contact token (e.g. RA2) if available.
-    2. Electrode-letter prefix (e.g. RA) only when every candidate row has the
+    2. Full electrode-shaft identity (e.g. RSUB-PHG -> RSUBPHG).
+    3. Electrode-letter prefix (e.g. RA) only when every candidate row has the
        same BIPOLAR value. This avoids silently taking the first ambiguous row.
     """
     contact, prefix = _contact_token_from_neuron_name(neuron_name)
@@ -280,6 +522,50 @@ def _lookup_bipolar_for_neuron(
                 "Localization Match Status": "ERROR_EXACT_CONTACT_CONFLICT",
                 "Localization Match Count": len(exact),
                 "Matched Electrode": " | ".join(exact[electrode_col].astype(str).tolist()),
+            }
+
+    # Before falling back to a generic prefix, preserve compound electrode
+    # identities such as RSUB-PHG.  This prevents PHG neurons from being
+    # ambiguously matched to both LPHGP and RSUBPHG localization rows.
+    electrode_stem = _electrode_stem_from_neuron_name(neuron_name)
+    if electrode_stem:
+        localization_stems = loc_df[electrode_col].map(
+            _electrode_stem_from_localization
+        )
+        stem_matches = loc_df[localization_stems == electrode_stem]
+
+        if len(stem_matches) == 1:
+            row = stem_matches.iloc[0]
+            return {
+                "Electrode Contact": contact or electrode_stem,
+                "BIPOLAR": _clean_bipolar_value(row[bipolar_col]),
+                "Localization Match Status": "OK_ELECTRODE_STEM",
+                "Localization Match Count": 1,
+                "Matched Electrode": str(row[electrode_col]),
+            }
+
+        if len(stem_matches) > 1:
+            values = sorted(
+                {_clean_bipolar_value(v) for v in stem_matches[bipolar_col]}
+            )
+            if len(values) == 1:
+                return {
+                    "Electrode Contact": contact or electrode_stem,
+                    "BIPOLAR": values[0],
+                    "Localization Match Status": "OK_MULTIPLE_STEM_SAME_BIPOLAR",
+                    "Localization Match Count": len(stem_matches),
+                    "Matched Electrode": " | ".join(
+                        stem_matches[electrode_col].astype(str).tolist()
+                    ),
+                }
+            return {
+                "Electrode Contact": contact or electrode_stem,
+                "BIPOLAR": "UNKNOWN",
+                "Localization Match Status": "ERROR_ELECTRODE_STEM_CONFLICT",
+                "Localization Match Count": len(stem_matches),
+                "Matched Electrode": " | ".join(
+                    stem_matches[electrode_col].astype(str).tolist()
+                ),
             }
 
     if prefix:
@@ -634,24 +920,62 @@ def write_participant_wilcoxon(
 # Plotting
 # -----------------------------------------------------------------------------
 
-def _load_or_make_patient_colors(cross_root: Path, patients: list[str]) -> dict[str, str]:
+def _load_or_make_patient_colors(
+    cross_root: Path,
+    patients: list[str],
+) -> dict[str, str]:
+    """Maintain persistent patient colors across cohort refreshes.
+
+    Existing patient assignments are never changed. New patients receive the
+    next unused color. Historical assignments remain in patient_color_key.csv
+    even if a patient is temporarily absent from the current cohort.
+    """
     key_path = cross_root / "patient_color_key.csv"
+    old_map: dict[str, str] = {}
+
     if key_path.exists():
         old = pd.read_csv(key_path)
         if {"Patient ID", "Color"}.issubset(old.columns):
-            old_map = dict(zip(old["Patient ID"].astype(str), old["Color"].astype(str)))
-            if all(p in old_map for p in patients):
-                return {p: old_map[p] for p in patients}
+            old_map = dict(
+                zip(
+                    old["Patient ID"].astype(str),
+                    old["Color"].astype(str),
+                )
+            )
 
-    cmap = plt.get_cmap("tab20")
-    colors: dict[str, str] = {}
-    for i, patient in enumerate(sorted(patients)):
-        colors[patient] = matplotlib.colors.to_hex(cmap(i % cmap.N))
+    colors = dict(old_map)
+    new_patients = [p for p in sorted(patients) if p not in colors]
+
+    # Use tab20 first, then tab20b/tab20c if the cohort grows beyond 20.
+    palette: list[str] = []
+    for cmap_name in ("tab20", "tab20b", "tab20c"):
+        cmap = plt.get_cmap(cmap_name)
+        for i in range(cmap.N):
+            color = matplotlib.colors.to_hex(cmap(i))
+            if color not in palette:
+                palette.append(color)
+
+    used_colors = set(colors.values())
+    available_colors = [c for c in palette if c not in used_colors]
+
+    for patient in new_patients:
+        if not available_colors:
+            raise ValueError(
+                "No unused patient colors remain in the configured palettes. "
+                "Extend _load_or_make_patient_colors before adding more patients."
+            )
+        color = available_colors.pop(0)
+        colors[patient] = color
+        print(f"New patient color: {patient} -> {color}")
 
     pd.DataFrame(
-        [{"Patient ID": p, "Color": colors[p]} for p in sorted(colors)]
+        [
+            {"Patient ID": patient, "Color": colors[patient]}
+            for patient in sorted(colors)
+        ]
     ).to_csv(key_path, index=False)
-    return colors
+
+    return {patient: colors[patient] for patient in patients}
 
 
 def _finite_values(df: pd.DataFrame) -> np.ndarray:
@@ -855,7 +1179,7 @@ def generate_cross_patient_plots(
     output_dir: str | Path | None = None,
     localizations_root: str | Path | None = None,
     localization_map_csv: str | Path | None = None,
-    exclude_substrings: Iterable[str] = ("_box",),
+    exclude_substrings: Iterable[str] = (),
     min_neurons: int = 1,
     min_patients: int = 1,
 ) -> Path:
@@ -979,7 +1303,7 @@ def main() -> int:
     parser.add_argument(
         "--outputs-root",
         required=True,
-        help="Folder containing P*/statistics/neuron_summary.csv patient outputs.",
+        help="Folder containing patient output folders with statistics/neuron_summary.csv.",
     )
     parser.add_argument(
         "--output-dir",
@@ -1003,8 +1327,12 @@ def main() -> int:
     parser.add_argument(
         "--exclude-substring",
         action="append",
-        default=["_box"],
-        help="Ignore output paths containing this substring. Repeatable. Default: _box.",
+        default=[],
+        help=(
+            "Ignore output paths containing this substring. Repeatable. "
+            "No default path exclusion; _box is treated as provenance and is "
+            "used when no non-Box output exists for that patient."
+        ),
     )
     parser.add_argument("--min-neurons", type=int, default=1)
     parser.add_argument("--min-patients", type=int, default=1)
