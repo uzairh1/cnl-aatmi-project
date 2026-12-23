@@ -354,7 +354,6 @@ def main() -> int:
             output_dir=cross_output,
             localizations_root=localizations_root,
             exclude_substrings=(
-                "_box",
                 "P574",
             ),
         )

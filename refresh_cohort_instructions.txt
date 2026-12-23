@@ -13,9 +13,26 @@ ADDING NEW PATIENTS
       current_full_cohort/
       participant_swarm_nonHPC_MTL_wilcoxon_3x3.png
 
-Current exclusions:
-    _box = duplicate legacy outputs
-    P574 = unresolved BIPOLAR localization
+OUTPUT SELECTION RULES
+
+P574:
+    Always excluded from cohort.
+
+If patient has both normal and _box output:
+    Use normal output.
+
+If patient has normal output only:
+    Use normal output.
+
+If patient has _box output only:
+    Use _box output.
+
+Never include two outputs for the same patient.
+
+_box indicates Box provenance; it does NOT mean excluded.
+
+Non-HPC MTL:
+    AMY + ERC + PHC
 
 Non-HPC MTL:
     AMY + ERC + PHC
