@@ -18,12 +18,6 @@ Within each participant:
     - annotation = Signed Wilcoxon Z versus 0
 
 No upstream analysis is rerun.
-
-Example
--------
-python participant_swarm_nonHPC_MTL_wilcoxon_3x3.py \
-    --combined-csv "C:/Users/Uzair/Desktop/CNL/cnl_aatmi_project/12-oct-bipolar-wilcoxon/combined_neuron_summary.csv" \
-    --output-dir "C:/Users/Uzair/Desktop/CNL/cnl_aatmi_project/01-nov-nonHPC-MTL-swarm-plots"
 """
 
 from __future__ import annotations
