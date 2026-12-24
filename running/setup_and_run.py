@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Interactive per-patient pipeline launcher with folder discovery and optional dry-run.
 
+If a selected legacy patient folder has no JSON metadata, the launcher can
+interactively create minimal single-segment manual movie-alignment metadata and
+then continue through the normal validation and scientific pipeline.
+
 Cross-patient aggregation is intentionally NOT run here. After processing patients,
 run refresh_cohort.py separately to rebuild the authoritative cohort outputs.
 """
@@ -8,7 +12,11 @@ run refresh_cohort.py separately to rebuild the authoritative cohort outputs.
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 import tkinter as tk
@@ -50,6 +58,352 @@ except ImportError:  # pragma: no cover
         patient_dict_to_config,
         plan_patient_pipeline,
         run_pipeline,
+    )
+
+
+
+DEFAULT_MANUAL_FPS = 29.97
+
+
+def _existing_jsons(folder: Path) -> list[Path]:
+    """Return JSON files directly inside a patient input folder."""
+    return sorted(
+        path
+        for path in folder.glob("*.json")
+        if path.is_file()
+    )
+
+
+def _infer_patient_id_from_folder(folder: Path) -> str | None:
+    """
+    Infer a numeric patient ID from common input-folder names.
+
+    Examples:
+        562      -> 562
+        562_box  -> 562
+        P562     -> 562
+    """
+    match = re.match(
+        r"^P?(\d+)",
+        folder.name,
+        flags=re.IGNORECASE,
+    )
+    return match.group(1) if match else None
+
+
+def _prompt_float(
+    label: str,
+    *,
+    default: float | None = None,
+) -> float:
+    """Prompt until the user enters a finite numeric value."""
+    while True:
+        prompt = (
+            f"{label}: "
+            if default is None
+            else f"{label} [{default}]: "
+        )
+
+        raw = input(prompt).strip()
+
+        if raw == "" and default is not None:
+            return float(default)
+
+        try:
+            value = float(raw)
+        except ValueError:
+            print("  Please enter a number.")
+            continue
+
+        if not math.isfinite(value):
+            print("  Value must be finite.")
+            continue
+
+        return value
+
+
+def _prompt_manual_patient_id(folder: Path) -> int:
+    """Prompt for patient ID, offering the folder name when possible."""
+    inferred = _infer_patient_id_from_folder(folder)
+
+    while True:
+        if inferred is not None:
+            raw = input(
+                f"Patient ID [{inferred}]: "
+            ).strip()
+
+            if raw == "":
+                raw = inferred
+        else:
+            raw = input(
+                "Patient ID: "
+            ).strip()
+
+        match = re.fullmatch(
+            r"P?(\d+)",
+            raw,
+            flags=re.IGNORECASE,
+        )
+
+        if match:
+            return int(match.group(1))
+
+        print(
+            "  Enter the numeric patient ID, "
+            "for example 562 or P562."
+        )
+
+
+def _create_manual_metadata_json(
+    patient_folder: Path,
+) -> Path:
+    """
+    Interactively create minimal legacy movie-alignment metadata.
+
+    This supports one continuous movie segment with one movie-start offset
+    and one drift rate.
+
+    The existing downstream pipeline uses:
+
+        session_start_seconds = start_unix_0 - matLab
+
+    Therefore manual metadata deliberately uses a RELATIVE timing coordinate:
+
+        rec_t0_unix = 0
+        start_unix  = supplied movie-start offset
+
+    Their difference is exactly the scientifically relevant movie-to-neural
+    recording offset. These are explicitly marked as relative/manual values
+    in the generated JSON.
+    """
+
+    print()
+    print("=" * 72)
+    print("NO JSON FOUND - MANUAL LEGACY METADATA")
+    print("=" * 72)
+    print(f"Patient folder : {patient_folder}")
+    print()
+    print(
+        "This mode is for a SINGLE continuous movie segment "
+        "with one movie-start offset and one drift rate."
+    )
+    print(
+        "Enter values from the authoritative source "
+        "(for example the Fried Lab Movie sheet)."
+    )
+    print()
+
+    patient_id = _prompt_manual_patient_id(
+        patient_folder
+    )
+
+    movie_start_s = _prompt_float(
+        "Movie start relative to neural recording start (seconds)"
+    )
+
+    drift_rate = _prompt_float(
+        "Drift rate"
+    )
+
+    print()
+    print(
+        "Movie segment is expressed in VIDEO TIME, in seconds."
+    )
+
+    segment_start_s = _prompt_float(
+        "Movie segment start (video seconds)",
+        default=0.0,
+    )
+
+    segment_end_s = _prompt_float(
+        "Movie segment end (video seconds)"
+    )
+
+    if segment_end_s <= segment_start_s:
+        raise ValueError(
+            "Movie segment end must be greater than movie segment start."
+        )
+
+    # The current folder_discovery.py derives duration from
+    # vid_segment[0][1], not end-start. Refuse a nonzero-start segment rather
+    # than silently passing incorrect timing into the existing pipeline.
+    if abs(segment_start_s) > 1e-12:
+        raise ValueError(
+            "Manual metadata mode currently supports only a movie segment "
+            "starting at video time 0. This patient needs special/segmented "
+            "alignment handling; no JSON was written."
+        )
+
+    fps = _prompt_float(
+        "Video FPS",
+        default=DEFAULT_MANUAL_FPS,
+    )
+
+    if fps <= 0:
+        raise ValueError(
+            "FPS must be greater than zero."
+        )
+
+    output_path = (
+        patient_folder
+        / f"{patient_id}_manual_movie_start_time.json"
+    )
+
+    metadata = {
+        "pID": patient_id,
+
+        # Relative timing coordinate used intentionally:
+        "rec_t0_unix": 0.0,
+        "start_unix": [movie_start_s],
+
+        "gsheet_start": [movie_start_s],
+        "start_rel_rec": [movie_start_s],
+        "gsheet_drift_rate": [drift_rate],
+
+        "vid_segment": [
+            [
+                segment_start_s,
+                segment_end_s,
+            ]
+        ],
+
+        "fps": fps,
+        "time_units": "seconds",
+
+        "drift_correction_multiplier": [
+            1.0 + drift_rate
+        ],
+
+        "manual_metadata": True,
+        "manual_timing_coordinate_system":
+            "relative_seconds_from_neural_recording_start",
+        "manual_movie_start_relative_to_recording_s":
+            movie_start_s,
+
+        "json_created": (
+            datetime.now()
+            .astimezone()
+            .isoformat(timespec="seconds")
+        ),
+
+        "note": (
+            "Legacy/manual metadata generated by setup_and_run.py. "
+            "rec_t0_unix=0 and start_unix is stored in a relative "
+            "coordinate system so start_unix - rec_t0_unix equals "
+            "the supplied movie start relative to neural recording start."
+        ),
+
+        "note_on_drift": (
+            "drift_correction_multiplier = 1 + gsheet_drift_rate."
+        ),
+
+        "note_on_segments": (
+            "Single-segment manual mode. vid_segment gives start and end "
+            "in video time, seconds."
+        ),
+    }
+
+    print()
+    print("-" * 72)
+    print("MANUAL METADATA SUMMARY")
+    print("-" * 72)
+    print(f"Patient ID       : {patient_id}")
+    print(
+        f"Movie start      : {movie_start_s:.9g} s "
+        "after neural recording start"
+    )
+    print(f"Drift rate       : {drift_rate:.9g}")
+    print(
+        f"Movie segment    : "
+        f"{segment_start_s:.9g} -> {segment_end_s:.9g} s"
+    )
+    print(f"FPS               : {fps:.9g}")
+    print(f"JSON              : {output_path}")
+    print()
+    print(
+        "Downstream timing check:"
+    )
+    print(
+        f"  start_unix - rec_t0_unix = "
+        f"{movie_start_s:.9g} - 0 = {movie_start_s:.9g} s"
+    )
+    print("-" * 72)
+
+    answer = input(
+        "Write this JSON and continue? [Y/n]: "
+    ).strip().lower()
+
+    if answer not in ("", "y", "yes"):
+        raise RuntimeError(
+            "Manual metadata entry cancelled by user."
+        )
+
+    output_path.write_text(
+        json.dumps(
+            metadata,
+            indent=4,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    print()
+    print(
+        f"Manual metadata written:\n"
+        f"{output_path}"
+    )
+    print(
+        "Continuing with normal pipeline validation..."
+    )
+    print()
+
+    return output_path
+
+
+def _ensure_patient_json(
+    patient_folder: Path,
+) -> Path:
+    """
+    Ensure the selected patient folder contains exactly one JSON.
+
+    - One JSON: use it unchanged.
+    - No JSON: offer interactive manual legacy metadata entry.
+    - More than one JSON: stop; the normal pipeline requires exactly one.
+    """
+
+    existing = _existing_jsons(
+        patient_folder
+    )
+
+    if len(existing) == 1:
+        return existing[0]
+
+    if len(existing) > 1:
+        raise RuntimeError(
+            "Expected exactly one JSON in patient folder, but found:\n"
+            + "\n".join(
+                f"  {path.name}"
+                for path in existing
+            )
+        )
+
+    print()
+    print(
+        f"No JSON metadata found for patient folder:\n"
+        f"{patient_folder}"
+    )
+
+    answer = input(
+        "Enter legacy/manual timing metadata now? [Y/n]: "
+    ).strip().lower()
+
+    if answer not in ("", "y", "yes"):
+        raise RuntimeError(
+            "No JSON metadata available. Patient skipped."
+        )
+
+    return _create_manual_metadata_json(
+        patient_folder
     )
 
 
@@ -195,6 +549,11 @@ def _run_one_patient(
         print("=" * 80)
         print(f"Processing {patient_folder.name}")
         print("=" * 80)
+
+        # Normal patients already have one JSON. Legacy patients can create
+        # equivalent minimal metadata interactively here, then proceed through
+        # the exact same discovery/validation/downstream pipeline.
+        _ensure_patient_json(patient_folder)
 
         contents = discover_patient_folder(patient_folder)
         report = validate_patient_folder(contents)
