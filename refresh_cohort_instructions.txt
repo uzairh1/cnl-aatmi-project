@@ -1,38 +1,101 @@
 ADDING NEW PATIENTS
 
-1. Put raw patient data in Patient Data Input.
-2. Put sub-###_localizations.xlsx in:
+1. Put raw patient data in:
+      Patient Data Input/
+
+2. Put the patient's localization workbook in:
       Patient Data Input/localizations/
-3. Run standard pipeline on new patient(s).
-4. Confirm each new patient has:
-      New Script Output/P###.../statistics/neuron_summary.csv
-5. Run:
+
+   Expected naming:
+      sub-###_localizations.xlsx
+
+3. Run the standard patient pipeline:
+      python running/setup_and_run.py
+
+   The standard pipeline processes individual patients only.
+   It does NOT rebuild the cross-patient cohort.
+
+4. Confirm each successfully processed patient has:
+      New Script Output/###/statistics/neuron_summary.csv
+
+   For Box-only data, the output may be marked:
+      New Script Output/###_box/
+
+5. When ready to update the full cohort, run:
       python refresh_cohort.py
-6. Check the printed patient list + neuron counts.
-7. Final figure is:
-      current_full_cohort/
+
+6. Check the printed output-selection list, final patient list, and neuron counts.
+
+   The refresh should finish with:
+      COHORT REFRESH COMPLETE
+
+7. The authoritative cross-patient results are in:
+      New Script Output/cross_patient/
+
+   Final 3x3 figure:
+      New Script Output/cross_patient/
       participant_swarm_nonHPC_MTL_wilcoxon_3x3.png
+
+   Final 3x3 statistics:
+      New Script Output/cross_patient/
+      participant_swarm_nonHPC_MTL_wilcoxon_3x3_stats.csv
+
+   Combined neuron table:
+      New Script Output/cross_patient/
+      combined_neuron_summary.csv
+
+   Localization QC:
+      New Script Output/cross_patient/
+      localization_qc.csv
+
 
 OUTPUT SELECTION RULES
 
 P574:
-    Always excluded from cohort.
+    Always excluded from the cohort.
 
-If patient has both normal and _box output:
-    Use normal output.
+If a patient has both normal and _box output:
+    Use the normal output.
 
-If patient has normal output only:
-    Use normal output.
+If a patient has normal output only:
+    Use the normal output.
 
-If patient has _box output only:
-    Use _box output.
+If a patient has _box output only:
+    Use the _box output.
 
 Never include two outputs for the same patient.
 
-_box indicates Box provenance; it does NOT mean excluded.
+_box indicates Box provenance.
+It does NOT mean the patient is excluded.
+
+
+PATIENT COLORS
+
+Existing patient color assignments are preserved across cohort refreshes.
+
+New patients receive new colors without changing the colors of existing patients.
+
+Color assignments are stored in:
+    New Script Output/cross_patient/
+    patient_color_key.csv
+
+
+LOCALIZATION
+
+Cross-patient region assignments use the BIPOLAR column from the source localization workbooks.
+
+The electrode name is used to identify the correct localization row; the region itself comes from BIPOLAR.
+
+If localization matching is ambiguous or fails, refresh_cohort.py stops rather than silently assigning a region.
+
+Check:
+    New Script Output/cross_patient/
+    localization_qc.csv
+
+
+NON-HPC MTL
 
 Non-HPC MTL:
     AMY + ERC + PHC
 
-Non-HPC MTL:
-    AMY + ERC + PHC
+HPC is plotted separately and is NOT included in the non-HPC MTL group.
